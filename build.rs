@@ -3,6 +3,7 @@ use std::fs::{self, File};
 use std::io::Cursor;
 use std::path::PathBuf;
 use reqwest;
+use flate2::read::GzDecoder;
 
 fn main() {
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap();
@@ -12,10 +13,12 @@ fn main() {
 
     if !pdfium_dir.exists() {
         fs::create_dir_all(&pdfium_dir).unwrap();
+        download_pdfium(&target_os, &target_arch, &pdfium_dir);
     }
     println!("Downloading pdfium...");
-    println!("cargo:rustc-link-search-native={}", pdfium_dir.join("lib").display());
+    println!("cargo:rustc-link-search=native={}", pdfium_dir.join("lib").display());
     println!("cargo:rustc-env=PDFIUM_LIB_DIR={}", pdfium_dir.join("lib").display());
+    println!("cargo:rustc-link-arg=-Wl,-rpath,{}", pdfium_dir.join("lib").display());
     println!("cargo:rerun-if-changed=build.rs");
 
 }
@@ -34,7 +37,9 @@ fn download_pdfium(os: &str, arch: &str, dest: &PathBuf) {
     println!("Downloading precompiled pdfium library for {pdfium_arch} from {url}");
     let response = reqwest::blocking::get(&url).expect("Failed to download precompiled pdfium library").bytes().expect("Failed to read response");
     println!("Extracting archive...");
-    let tar_bytes = miniz_oxide::inflate::decompress_to_vec(&response).expect("Failed to decompress archive");
-    let mut archive = tar::Archive::new(Cursor::new(tar_bytes));
+    let gzip_dc = GzDecoder::new(Cursor::new(&response));
+   
+    let mut archive = tar::Archive::new(gzip_dc);
     archive.unpack(dest).expect("Failed to unpack TAR archive")
+
 }

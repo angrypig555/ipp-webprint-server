@@ -2,6 +2,7 @@
 name = "ipp-webprint-server"
 version = "0.1.0"
 edition = "2024"
+build = "build.rs"
 
 [dependencies]
 axum = { version = "0.8.9", features = ["multipart"] }
@@ -19,5 +20,5 @@ tower-http = { version = "0.7.0", features = ["auth"] }
 
 [build-dependencies]
 reqwest = { version = "0.11", features = ["blocking"] }
-miniz_oxide = "0.7" # Ultra-light alternative to flate2
+flate2 = { version = "1.0", default-features = false, features = ["rust_backend"] }
 tar = "0.4"
