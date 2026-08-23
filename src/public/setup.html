@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>Setup</title>
+        <link rel="stylesheet" href="style.css">
+    </head>
+    <body>
+        <div id="topbar">
+            <h1>Setup</h1>
+        </div>
+        <h2>Please fill out these questions to set up the web printing server</h2>
+        <form action="/setup-finish">
+            <label for="ip">Printer IP:</label>
+            <input type="text" id="ip" name="ip"><br><br>
+            <label for="pass">User password (for the web interface)</label>
+            <input type="password" id="pass" name="pass"><br><br>
+            <input type="submit" value="Apply">
+        </form>
+    </body>
+</html>
