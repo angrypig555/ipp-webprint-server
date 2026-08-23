@@ -8,10 +8,17 @@
     </head>
     <body>
         <h1>Web printing interface</h1>
-        <p>Only PDF's are supported</p>
+        <p>Only PDF's and .txt documents are supported</p>
+        <p><em>Setting orientation only works with PDF's</em></p>
         <form method="post" action="/" enctype="multipart/form-data">
             <input type="file" name="file"><br><br>
+            <label>Orientation</label><br>
+            <input type="radio" id="landscape" name="orientation" value="landscape" checked="checked">
+            <label for="landscape">Landscape</label><br>
+            <input type="radio" id="portrait" name="orientation" value="portrait">
+            <label for="portrait">Portrait</label><br><br>
             <button>Print</button>
         </form>
+        <p><em>Please note, that due to the current pdf renderer, colour printing may not work.</em></p>
     </body>
 </html>

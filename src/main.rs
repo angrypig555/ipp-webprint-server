@@ -8,10 +8,10 @@ use serde::Deserialize;
 use std::fs::{File};
 use toml::{Table};
 use std::sync::{OnceLock, Arc};
-use ipp::{payload, prelude::*};
+use ipp::{operation::IppOperation, payload, prelude::*};
 use std::io::Cursor;
 use tokio_util::{bytes, io::ReaderStream};
-use pdf2pwg::{Format::Pwg, Orientation::Portrait, Resolution::Dpi300, *};
+use pdf2pwg::{Format::Pwg, Orientation::{self, Landscape, Portrait}, Resolution::Dpi300, *};
 static URI: OnceLock<Uri> = OnceLock::new();
 static USER: OnceLock<String> = OnceLock::new();
 
@@ -65,6 +65,7 @@ fn read_conf() -> Config {
                 std::fs::create_dir_all(conf_folder).expect(&format!("{} Failed to create config directory at ~/.config/ipp-webprint-server", FAIL));
             }
             println!("{} Config file not found, please follow instructions here", WARN);
+            println!("{WARN} To skip this, place an already created configuration file at ~/.config/ipp-webprint-server/conf.toml");
             print!("Please enter the printer's ip: ");
             io::stdout().flush().expect(&format!("{} Failed to flush stdout", FAIL));
             let mut ip_raw = String::new();
@@ -77,11 +78,19 @@ fn read_conf() -> Config {
             io::stdout().flush().expect(&format!("{} Failed to flush stdout", FAIL));
             let mut user = String::new();
             io::stdin().read_line(&mut user).expect(&format!("{} Failed to read from stdin", FAIL));
+            print!("Please enter the port for the printer (631 is the most widely used): ");
+            io::stdout().flush().expect(&format!("{} Failed to flush stdout", FAIL));
+            let mut port= String::new();
+            io::stdin().read_line(&mut port).expect(&format!("{} Failed to read from stdin", FAIL));
+            print!("Please enter the port for the web interface (3000 is reccomended): ");
+            io::stdout().flush().expect(&format!("{} Failed to flush stdout", FAIL));
+            let mut web_port = String::new();
+            io::stdin().read_line(&mut web_port).expect(&format!("{} Failed to read from stdin", FAIL));
             let ip_clean = ip_raw.trim();
             let pass_clean = pass.trim();
             let user_clean = user.trim();
-            let port: u16 = 631;
-            let web_port: u16 = 3000;
+            let port_clean = port.trim().parse::<u16>().expect(&format!("{FAIL} Failed to convert input into u16"));
+            let web_port_clean = web_port.trim().parse::<u16>().expect(&format!("{FAIL} Failed to convert input into u16"));
             let ip: Ipv4Addr = match ip_clean.parse::<Ipv4Addr>() {
                 Ok(ip) => {
                     println!("{} IP is valid", OK);
@@ -97,14 +106,14 @@ fn read_conf() -> Config {
             conf_table.insert("ip".to_owned(), ip_clean.into()); // writing the string instead of the ipv4address into the toml file as its already been validated
             conf_table.insert("username".to_owned(), user_clean.into());
             conf_table.insert("password".to_owned(), pass_clean.into());
-            conf_table.insert("port".to_owned(), (port as i64).into());
-            conf_table.insert("web_port".to_owned(), (web_port as i64).into());
+            conf_table.insert("port".to_owned(), (port_clean as i64).into());
+            conf_table.insert("web_port".to_owned(), (web_port_clean as i64).into());
             file.write_all(conf_table.to_string().as_bytes()).expect(&format!("{} Failed to write to config file", FAIL));
             println!("{} Config saved", OK);
             return Config {
                 ip: ip,
-                port: port,
-                web_port: web_port,
+                port: port_clean,
+                web_port: web_port_clean,
                 username: user_clean.to_string(),
                 password: pass_clean.to_string(),
             }
@@ -193,62 +202,93 @@ async fn print_document(mut multipart: Multipart) -> impl IntoResponse{
     println!("{} Received document to print", POST);
     let mut pdf: Option<Vec<u8>> = None;
     let mut file_name = String::new();
+    let mut orientation: Orientation = Landscape; // default is landscape
+    let mut ftype = "application/pdf".to_string();
     while let Some(field) = multipart.next_field().await.unwrap() {
-        let mime = field.content_type().unwrap().to_string();
-        if mime != "application/pdf" {
-            println!("{} Invalid file type, got {}, expected application/pdf", FAIL, mime);
-            return (   
-                StatusCode::UNSUPPORTED_MEDIA_TYPE,
-                [(header::CONTENT_TYPE, "text/html; charset=utf8")],
-                PRINT_R_I,
-            )
-        }
+        
         let name = field.name().unwrap().to_string();
-        let file_name = field.file_name().unwrap_or("doc.pdf").to_string();
-        let data = field.bytes().await.unwrap();
+        
+        
         if name == "file" {
+            let mime = field.content_type().unwrap().to_string();
+            if mime != "application/pdf" && mime != "text/plain" && mime != "application/octet-stream" {
+                println!("{} Invalid file type, got {}, expected application/pdf, text/plain or application/octet-stream", FAIL, mime);
+                return (   
+                    StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                    [(header::CONTENT_TYPE, "text/html; charset=utf8")],
+                    PRINT_R_I,
+                )
+            }
+            ftype = mime.clone();
+            let file_name = field.file_name().unwrap_or("doc.pdf").to_string();
+            let data = field.bytes().await.unwrap();
             pdf = Some(data.to_vec());
             println!("{} Document name: {}", OK, file_name);
-            break;
+        } else if name == "orientation" {
+            let data = field.bytes().await.unwrap();
+            let value_str = std::str::from_utf8(&data).unwrap_or("");
+            if value_str == "landscape" {
+                orientation = Landscape;
+            } else if value_str == "portrait" {
+                orientation = Portrait;
+            } else {
+                orientation = Landscape;
+                println!("{WARN} Orientation not provided, falling back to landscape");
+            }
         }
         
     }
     let uri: Uri = URI.get().unwrap().clone();
     let pdf_bytes = match pdf {
-        Some(bytes) => bytes,
-        None => {
-            println!("{FAIL} Request missing data");
-            return (
-                StatusCode::BAD_REQUEST,
-                [(header::CONTENT_TYPE, "text/html; charset=utf8")],
-                PRINT_R_I,
-            )
-        }
+            Some(bytes) => bytes,
+            None => {
+                println!("{FAIL} Request is missing data");
+                return (
+                    StatusCode::BAD_REQUEST,
+                    [(header::CONTENT_TYPE, "text/html; charset=utf8")],
+                    PRINT_R_I,
+                )
+            }
+        };
+    
+    let print_job = if ftype == "application/pdf" {
+        
+        let pdf_arc = Arc::new(pdf_bytes);
+        let pwg_payload: Vec<u8> =  match pdf2pwg::render(pdf_arc, Pwg, orientation, Dpi300, Dpi300).await {
+            Ok(pwg) => {
+                println!("{OK} Converted PDF to PWG");
+                pwg
+            }
+            Err(e) => {
+                println!("{FAIL} Failed to convert PDF to PWG {}", e);
+                return (   
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    [(header::CONTENT_TYPE, "text/html; charset=utf8")],
+                    PRINT_R_C,
+                )
+            }
+        };
+        let orientation_text = match orientation {
+            Portrait => "portrait",
+            Landscape => "landscape",
+        };
+        println!("{OK} Printing {} in {} mode", file_name, orientation_text);
+        let file_payload = IppPayload::new(Cursor::new(pwg_payload));
+        let user = USER.get().unwrap().clone();
+        IppOperationBuilder::print_job(uri.clone(), file_payload).user_name(user).job_title("Webprint-job").document_format("image/pwg-raster").build().unwrap()
+    } else if ftype == "text/plain" {
+        println!("{OK} Printing {} in raw text mode", file_name);
+        let file_payload = IppPayload::new(Cursor::new(pdf_bytes));
+        let user = USER.get().unwrap().clone();
+        IppOperationBuilder::print_job(uri.clone(), file_payload).user_name(user).job_title("Webprint-job").document_format("application/octet-stream").build().unwrap()
+    } else {
+        println!("{OK} Printing {} in raw text mode (FALLBACK, MIME TYPE {} IS UNKNOWN)", file_name, ftype);
+        let file_payload = IppPayload::new(Cursor::new(pdf_bytes));
+        let user = USER.get().unwrap().clone();
+        IppOperationBuilder::print_job(uri.clone(), file_payload).user_name(user).job_title("Webprint-job").document_format("application/octet-stream").build().unwrap()
     };
-    //let req = IppRequestResponse::new(
-    //   IppVersion::v1_1(),
-    //  Operation::CreateJob,
-    //  Some(uri.clone()),
-    //
-    //).expect(&format!("{FAIL} Failed to create IPP Request!"));
-    let pdf_arc = Arc::new(pdf_bytes);
-    let pwg_payload: Vec<u8> =  match pdf2pwg::render(pdf_arc, Pwg, Portrait, Dpi300, Dpi300).await {
-        Ok(pwg) => {
-            println!("{OK} Converted PDF to PWG");
-            pwg
-        }
-        Err(e) => {
-            println!("{FAIL} Failed to convert PDF to PWG {}", e);
-            return (   
-                StatusCode::INTERNAL_SERVER_ERROR,
-                [(header::CONTENT_TYPE, "text/html; charset=utf8")],
-                PRINT_R_C,
-            )
-        }
-    };
-    let file_payload = IppPayload::new(Cursor::new(pwg_payload));
-    let user = USER.get().unwrap().clone();
-    let print_job = IppOperationBuilder::print_job(uri.clone(), file_payload).user_name(user).job_title("Webprint-job").document_format("image/pwg-raster").build().unwrap();
+    
+    
     let client= AsyncIppClient::new(uri);
     match client.send(print_job).await {
         Ok(response) => {
