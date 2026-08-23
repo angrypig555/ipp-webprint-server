@@ -19,12 +19,14 @@ const POST: &str = "[\x1b[35mPOST\x1b[0m]";
 #[derive(Deserialize)]
 struct RawConfig {
     ip: String,
+    port: u16,
     password: String,
 }
 
 
 struct Config {
     ip: Ipv4Addr,
+    port: u16,
     password: String,
 }
 
@@ -45,7 +47,7 @@ fn read_conf() -> Config {
             if !conf_folder.exists() {
                 std::fs::create_dir_all(conf_folder).expect(&format!("{} Failed to create config directory at ~/.config/ipp-webprint-server", FAIL));
             }
-            File::create(conf_file).expect(&format!("{} Failed to create config file", FAIL));
+           File::create(conf_file).expect(&format!("{} Failed to create config file", FAIL));
             println!("{} Config file not found, please follow instructions here", WARN);
             print!("Please enter the printer's ip: ");
             io::stdout().flush().expect(&format!("{} Failed to flush stdout", FAIL));
@@ -57,8 +59,8 @@ fn read_conf() -> Config {
             io::stdin().read_line(&mut pass).expect(&format!("{} Failed to read from stdin", FAIL));
             let ip_clean = ip_raw.trim();
             let pass_clean = pass.trim();
-            let ip_port = format!("{}:631", ip_clean);
-            let ip: Ipv4Addr = match ip_port.parse::<Ipv4Addr>() {
+            let port: u16 = 631;
+            let ip: Ipv4Addr = match ip_clean.parse::<Ipv4Addr>() {
                 Ok(ip) => {
                     println!("{} IP is valid", OK);
                     ip
@@ -69,11 +71,12 @@ fn read_conf() -> Config {
             };
             println!("{} Writing config file!", WARN);
             let mut conf_table = Table::new();
-            conf_table.insert("ip".to_owned(), ip_port.into()); // writing the string instead of the ipv4address into the toml file as its already been validated
+            conf_table.insert("ip".to_owned(), ip_clean.into()); // writing the string instead of the ipv4address into the toml file as its already been validated
             conf_table.insert("password".to_owned(), pass_clean.into());
             println!("{} Config saved", OK);
             return Config {
                 ip: ip,
+                port: port,
                 password: pass_clean.to_string(),
             }
         }
@@ -85,6 +88,7 @@ fn read_conf() -> Config {
         };
         return Config {
             ip: ip_clean,
+            port: conf_raw.port,
             password: conf_raw.password,
         }
 
